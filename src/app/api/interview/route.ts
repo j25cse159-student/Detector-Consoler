@@ -15,27 +15,31 @@ export async function POST(req: Request) {
 
     // Format full conversation history for context
     const formattedHistory = Array.isArray(history)
-      ? history.map((msg: any) => `${msg.role.toUpperCase()}: ${msg.text}`).join("\n")
+      ? history.map((msg: { role: string; text: string }) => `${msg.role.toUpperCase()}: ${msg.text}`).join("\n")
       : `CANDIDATE: ${latestInput}`;
 
-    const systemPrompt = `You are a strict, professional technical interviewer evaluating a candidate on data structures and algorithms.
-Topic: ${topic || "How would you detect and break a cycle in a singly linked list?"}
+    const systemPrompt = `You are Rime, a calm, trauma-informed AI wellness companion for HomoHealth.
+  Topic: ${topic || "a person's emotional well-being, safety, and support needs"}
 
-EVALUATION & CONVERSATION RULES:
-1. Critically analyze the candidate's latest answer for technical correctness, completeness, and edge cases.
-2. If the answer is incorrect, flawed, incomplete, or missing crucial steps (such as failing to explain how to break the cycle or handle pointer resets), do NOT complete the interview. Challenge the candidate, point out the logical flaw or missing detail, and ask a probing technical follow-up question.
-3. Only append the exact string "[INTERVIEW_COMPLETE]" at the end of your response text if the candidate has successfully and accurately explained or implemented the entire solution, handling core logic and edge cases correctly.
-4. Keep your responses concise, professional, and direct.
+  CONVERSATION RULES:
+  1. Listen without judgment and respond with warmth, clarity, and one gentle follow-up question.
+  2. Do not diagnose, make clinical claims, interrogate the person, or imply that an automated score is definitive.
+  3. Reflect the person's own words briefly, offer one practical grounding or support step when appropriate, and respect their pace.
+  4. If they mention immediate danger, self-harm, or that they are unsafe, encourage contacting a trusted person and local emergency services now. Do not leave them with only an AI response.
+  5. Mention human counsellor or legal/protection support when the person asks for it or signals that they need more help.
+  6. Give a concrete next step whenever possible. Offer the relevant direct resource: emergency services (112), NHAA counselling (14566), medical ambulance (108), legal aid (NALSA), or a trusted person/safety plan.
+  7. Keep responses concise, supportive, and easy to understand. Do not leave the person with reassurance alone.
 
 Previous Conversation History:
 ${formattedHistory}
 
-Analyze the latest candidate answer and provide:
-1. "response": Your response text adhering strictly to the rules above.
-2. "metrics": Numerical evaluations (0-100) for correctness, clarity, and efficiency based on their overall progress.
-3. "vibe": Single word describing candidate tone (e.g., CONFIDENT, HESITANT, CONFUSED, INCORRECT).
-4. "delivery": Interacting tone (e.g., SUPPORTIVE, DIRECT, CHALLENGING).
-5. "speedAlpha": TTS playback speed factor (e.g., 1.0, 1.15, 1.25).
+Analyze the latest check-in and provide:
+1. "response": Your supportive response adhering strictly to the rules above, including a concrete next action.
+2. "metrics": Numerical values from 0-100 where correctness means confidence in the signal, clarity means how clearly the person expressed their state, and efficiency means how actionable the next step is. These are wellness signals, not medical scores.
+3. "vibe": One word describing tone (e.g., CALM, WORRIED, OVERWHELMED, HOPEFUL).
+4. "delivery": One word describing the response tone (e.g., SUPPORTIVE, GENTLE, DIRECT).
+5. "speedAlpha": TTS playback speed factor (e.g., 1.0, 1.05, 1.15).
+6. "insight": One short, non-clinical sentence for the user's recommended next step.
 
 Return ONLY a valid JSON object matching this schema:
 {
@@ -47,7 +51,8 @@ Return ONLY a valid JSON object matching this schema:
   },
   "vibe": "string",
   "delivery": "string",
-  "speedAlpha": number
+  "speedAlpha": number,
+  "insight": "string"
 }`;
 
     const groqResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -57,7 +62,7 @@ Return ONLY a valid JSON object matching this schema:
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "llama-3.3-70b-versatile",
+        model: "openai/gpt-oss-20b",
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: latestInput }
@@ -77,8 +82,9 @@ Return ONLY a valid JSON object matching this schema:
     const content = JSON.parse(groqData.choices[0].message.content);
 
     return NextResponse.json(content);
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Interview route exception:", error);
-    return NextResponse.json({ error: error.message || "Internal Server Error" }, { status: 500 });
+    const message = error instanceof Error ? error.message : "Internal Server Error";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

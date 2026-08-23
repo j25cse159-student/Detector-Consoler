@@ -1,5 +1,9 @@
 "use client";
+/* eslint-disable @typescript-eslint/no-unused-vars */
 
+import HomeDashboard from "./home-dashboard";
+
+import Image from "next/image";
 import { useState, useRef, useEffect } from "react";
 import Editor from "@monaco-editor/react";
 
@@ -47,7 +51,7 @@ const QUESTION_BANK: Question[] = [
   },
 ];
 
-export default function Home() {
+function LegacyHome() {
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const activeQuestion = QUESTION_BANK[currentQuestionIndex];
 
@@ -64,10 +68,17 @@ export default function Home() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState("");
+  const [speechError, setSpeechError] = useState<string | null>(null);
   const [code, setCode] = useState<string>(activeQuestion.initialCode);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
+  const latestTranscriptRef = useRef("");
+  const sessionIdRef = useRef(0);
+  const pendingTranscriptionsRef = useRef(0);
+  const recorderStoppedRef = useRef(false);
 
   // Turn-by-turn Conversation History Stack
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([
@@ -77,34 +88,170 @@ export default function Home() {
     },
   ]);
 
-  // Initialize Web Speech Recognition
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const SpeechRecognition =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-
-      if (SpeechRecognition) {
-        const recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = "en-US";
-
-        recognition.onresult = (event: any) => {
-          let currentTranscript = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            currentTranscript += event.results[i][0].transcript;
-          }
-          setLiveTranscript(currentTranscript);
-        };
-
-        recognition.onerror = (event: any) => {
-          console.error("Speech Recognition Error:", event.error);
-          setIsRecording(false);
-        };
-
-        recognitionRef.current = recognition;
-      }
+  const cleanupMediaStream = () => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
     }
+  };
+
+  const resetRecordingRefs = () => {
+    mediaRecorderRef.current = null;
+    recordedChunksRef.current = [];
+    latestTranscriptRef.current = "";
+    pendingTranscriptionsRef.current = 0;
+    recorderStoppedRef.current = false;
+  };
+
+  const waitForPendingTranscriptions = async (activeSessionId: number) => {
+    while (
+      activeSessionId === sessionIdRef.current &&
+      pendingTranscriptionsRef.current > 0
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
+  const appendTranscript = (chunkText: string) => {
+    if (!chunkText.trim()) return;
+
+    latestTranscriptRef.current = chunkText.trim();
+    setLiveTranscript(latestTranscriptRef.current);
+  };
+
+  const transcribeAudioChunk = async (audioBlob: Blob, activeSessionId: number) => {
+    pendingTranscriptionsRef.current += 1;
+
+    try {
+      const formData = new FormData();
+      formData.append("audio", audioBlob, "speech.webm");
+
+      const response = await fetch("/api/transcribe", {
+        method: "POST",
+        body: formData,
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || "Failed to transcribe audio chunk");
+      }
+
+      const data = await response.json();
+      if (activeSessionId !== sessionIdRef.current) return;
+
+      if (data.text) {
+        appendTranscript(data.text);
+      }
+    } catch (error) {
+      if (activeSessionId === sessionIdRef.current) {
+        console.error("Transcription error:", error);
+        setSpeechError("Voice transcription failed. Please try again.");
+        setIsRecording(false);
+      }
+    } finally {
+      pendingTranscriptionsRef.current -= 1;
+    }
+  };
+
+  const startVoiceCapture = async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setSpeechError("This browser does not support microphone capture.");
+      return;
+    }
+
+    if (typeof MediaRecorder === "undefined") {
+      setSpeechError("This browser does not support audio recording.");
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      cleanupMediaStream();
+      mediaStreamRef.current = stream;
+      resetRecordingRefs();
+      setSpeechError(null);
+      setLiveTranscript("");
+
+      const activeSessionId = sessionIdRef.current + 1;
+      sessionIdRef.current = activeSessionId;
+      setIsRecording(true);
+
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : "audio/webm";
+
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (!event.data.size || activeSessionId !== sessionIdRef.current) return;
+
+        recordedChunksRef.current.push(event.data);
+        const cumulativeBlob = new Blob(recordedChunksRef.current, { type: mimeType });
+        void transcribeAudioChunk(cumulativeBlob, activeSessionId);
+      };
+
+      recorder.onstop = async () => {
+        if (recorderStoppedRef.current) return;
+        recorderStoppedRef.current = true;
+
+        cleanupMediaStream();
+        mediaRecorderRef.current = null;
+        await waitForPendingTranscriptions(activeSessionId);
+
+        if (activeSessionId !== sessionIdRef.current) return;
+
+        setIsRecording(false);
+        const finalTranscript = latestTranscriptRef.current.trim();
+        if (!finalTranscript) {
+          setSpeechError("No speech detected. Please try again.");
+          return;
+        }
+
+        processCandidateAnswer(finalTranscript);
+      };
+
+      recorder.onerror = (event: Event) => {
+        console.error("Recorder error:", event);
+        if (activeSessionId === sessionIdRef.current) {
+          setSpeechError("Microphone recording failed. Please try again.");
+          setIsRecording(false);
+        }
+        cleanupMediaStream();
+        mediaRecorderRef.current = null;
+      };
+
+      recorder.start(2000);
+    } catch (error) {
+      console.error("Mic start error:", error);
+      cleanupMediaStream();
+      resetRecordingRefs();
+      setIsRecording(false);
+      setSpeechError("Could not access the microphone. Please allow mic access and retry.");
+    }
+  };
+
+  const stopVoiceCapture = () => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+
+    setIsRecording(false);
+
+    try {
+      recorder.stop();
+    } catch (error) {
+      console.error("Mic stop error:", error);
+      cleanupMediaStream();
+      mediaRecorderRef.current = null;
+    }
+  };
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      sessionIdRef.current += 1;
+      cleanupMediaStream();
+    };
   }, []);
 
   // Switch to next question
@@ -115,6 +262,9 @@ export default function Home() {
       setCode(QUESTION_BANK[nextIdx].initialCode);
       setIsCompleted(false);
       setLiveTranscript("");
+      setSpeechError(null);
+      recordedChunksRef.current = [];
+      latestTranscriptRef.current = "";
       setChatHistory([
         {
           role: "interviewer",
@@ -208,34 +358,9 @@ export default function Home() {
     if (isProcessing || isCompleted) return;
 
     if (!isRecording) {
-      // Start Microphone Recording
-      setLiveTranscript("");
-      setIsRecording(true);
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.start();
-        } catch (e) {
-          console.error("Mic start error:", e);
-        }
-      }
+      void startVoiceCapture();
     } else {
-      // Stop Recording and Process Spoken Answer
-      setIsRecording(false);
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch (e) {
-          console.error("Mic stop error:", e);
-        }
-      }
-
-      const spokenText = liveTranscript.trim();
-      if (!spokenText) {
-        alert("No speech detected. Please speak into your microphone before sending.");
-        return;
-      }
-
-      processCandidateAnswer(spokenText);
+      stopVoiceCapture();
     }
   };
 
@@ -251,7 +376,20 @@ export default function Home() {
     <div className="min-h-screen bg-[#070b14] text-white p-8 font-sans">
       {/* Header */}
       <div className="flex justify-between items-center mb-8">
-        <h1 className="text-xl font-bold tracking-widest text-blue-400">STARFORGE INTERVIEW UI</h1>
+        <div className="flex items-center gap-3">
+          <Image
+            src="/starforge-logo.svg"
+            alt="Starforge AI Interviewer logo"
+            width={40}
+            height={40}
+            priority
+            className="h-10 w-10"
+          />
+          <div>
+            <h1 className="text-xl font-bold tracking-widest text-blue-200">STARFORGE</h1>
+            <p className="text-[10px] uppercase tracking-[0.35em] text-cyan-400">AI INTERVIEWER</p>
+          </div>
+        </div>
         <button
           onClick={handleNextQuestion}
           disabled={currentQuestionIndex >= QUESTION_BANK.length - 1}
@@ -303,7 +441,13 @@ export default function Home() {
 
       {/* Main Content Area: 3-Column Layout */}
       <div className="grid grid-cols-12 gap-6">
-        
+
+        {speechError && (
+          <div className="col-span-12 bg-rose-950/40 border border-rose-500/40 rounded-xl p-4 text-rose-200 text-sm">
+            {speechError}
+          </div>
+        )}
+
         {/* Left Column: Live Turn-by-Turn Transcript (4 cols) */}
         <div className="col-span-4 bg-[#0b1329] border border-blue-900/30 rounded-xl p-6 flex flex-col justify-between min-h-[500px]">
           <div>
@@ -412,7 +556,7 @@ export default function Home() {
               }`}
             >
               <div className="w-28 h-28 rounded-full border border-purple-400/20 flex items-center justify-center text-xs text-purple-300 font-semibold">
-                {isCompleted ? "COMPLETED" : isRecording ? "LISTENING" : "READY"}
+                {isCompleted ? "COMPLETED" : speechError ? "RETRY" : isRecording ? "LISTENING" : "READY"}
               </div>
             </div>
           </div>
@@ -432,12 +576,20 @@ export default function Home() {
               className={`w-full py-3.5 rounded-lg border font-bold text-sm tracking-wider uppercase transition-colors ${
                 isProcessing
                   ? "bg-slate-800 border-slate-700 text-slate-500 cursor-not-allowed"
+                  : speechError
+                  ? "bg-purple-950/80 border-purple-500 text-purple-200 hover:bg-purple-900"
                   : isRecording
                   ? "bg-rose-950/80 border-rose-500 text-rose-300 hover:bg-rose-900"
                   : "bg-[#0b1329] border-cyan-500/50 hover:bg-cyan-950/40 text-cyan-400"
               }`}
             >
-              {isProcessing ? "EVALUATING TURN..." : isRecording ? "SEND SPEECH RESPONSE" : "START SPEECH RESPONSE"}
+              {isProcessing
+                ? "EVALUATING TURN..."
+                : speechError
+                ? "RETRY VOICE INPUT"
+                : isRecording
+                ? "SEND SPEECH RESPONSE"
+                : "START SPEECH RESPONSE"}
             </button>
           )}
         </div>
@@ -446,3 +598,5 @@ export default function Home() {
     </div>
   );
 }
+
+export default HomeDashboard;

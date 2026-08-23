@@ -1,0 +1,26 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="96" y1="64" x2="416" y2="448" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B1329"/>
+      <stop offset="1" stop-color="#050816"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="128" y1="112" x2="384" y2="400" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="176" y1="160" x2="336" y2="352" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67E8F9"/>
+      <stop offset="1" stop-color="#C084FC"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="176" stroke="url(#ring)" stroke-width="20" opacity="0.95"/>
+  <circle cx="256" cy="256" r="142" fill="#08101F" stroke="#172554" stroke-width="8"/>
+  <path d="M168 198C168 181.432 181.432 168 198 168H314C330.568 168 344 181.432 344 198V270C344 286.568 330.568 300 314 300H238L194 338V300H198C181.432 300 168 286.568 168 270V198Z" fill="url(#accent)"/>
+  <path d="M214 203H298" stroke="#07111F" stroke-width="16" stroke-linecap="round"/>
+  <path d="M214 237H282" stroke="#07111F" stroke-width="16" stroke-linecap="round"/>
+  <path d="M278 336L295.6 369.4L332 375.2L305.8 400.6L311.8 436L278 418.2L244.2 436L250.2 400.6L224 375.2L260.4 369.4L278 336Z" fill="#FBBF24"/>
+  <circle cx="356" cy="154" r="12" fill="#67E8F9"/>
+  <circle cx="374" cy="178" r="6" fill="#C084FC"/>
+  <circle cx="360" cy="202" r="5" fill="#67E8F9"/>
+</svg>
